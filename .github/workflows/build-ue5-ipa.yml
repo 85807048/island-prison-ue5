@@ -14,7 +14,7 @@ env:
 
 jobs:
   build-ios:
-    name: macOS + Xcode 26 编译 UE5.9 → IPA
+    name: macOS + Xcode 26.1.1 编译 UE5.9 → IPA
     runs-on: macos-15
     timeout-minutes: 360
     steps:
@@ -35,42 +35,28 @@ jobs:
           sudo rm -rf ~/Library/Developer/Xcode/DerivedData/* 2>/dev/null || true
           df -h /
 
-      - name: 缓存 UE5.9 编译产物
-        id: ue-cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            UE_5.9/Engine/Binaries
-            UE_5.9/Engine/Intermediate/Build
-          key: ue59-engine-${{ runner.os }}-${{ env.UE_BRANCH }}-v1
-
       - name: 克隆 UE5.9 公开引擎源码
-        if: steps.ue-cache.outputs.cache-hit != 'true'
         run: |
           git clone --depth 1 --branch ${{ env.UE_BRANCH }} \
             https://github.com/UnrealEngine/UnrealEngine.git "$UE_DIR"
           echo "引擎源码已下载: $(du -sh "$UE_DIR" | cut -f1)"
 
-      - name: 引擎依赖与编译
-        if: steps.ue-cache.outputs.cache-hit != 'true'
+      - name: 缓存引擎编译产物
+        id: ue-bin-cache
+        uses: actions/cache@v4
+        with:
+          path: UE_5.9/Engine/Binaries
+          key: ue59-binaries-${{ runner.os }}-arm64-v1
+
+      - name: 下载引擎依赖 + 编译引擎
         run: |
           cd "$UE_DIR"
-          ./Engine/Build/BatchFiles/Mac/SetupMono.sh ./Engine/Build/BatchFiles/Mac 2>/dev/null || true
-          xargs ./Engine/Build/BatchFiles/Mac/SetupCommands.sh < ./Engine/Build/Commandlet 2>/dev/null || \
-            ./Engine/Build/BatchFiles/Mac/SetupCommands.sh
+          echo "=== 接受 EULA 并下载引擎依赖 ==="
+          ./Setup.sh --prompt <<< "yes" || ./Setup.sh --prompt
           echo "=== 开始编译引擎（约 1-2 小时）==="
           ./Engine/Build/BatchFiles/Mac/Build.sh UnrealEditor Mac Shipping \
             -WaitMutex -FromMsBuild -architecture=arm64
           echo "引擎编译完成"
-
-      - name: 从缓存恢复引擎源码（若命中缓存）
-        if: steps.ue-cache.outputs.cache-hit == 'true'
-        run: |
-          echo "命中引擎缓存，仍需源码用于 Cook。重新浅克隆源码（二进制部分用缓存）"
-          git clone --depth 1 --branch ${{ env.UE_BRANCH }} \
-            https://github.com/UnrealEngine/UnrealEngine.git "$UE_DIR"
-          echo "源码就位，Binaries 由缓存覆盖"
-          chmod -R +x "$UE_DIR/Engine/Binaries" 2>/dev/null || true
 
       - name: 编译游戏 + 烘焙 + 打包 iOS
         run: |
