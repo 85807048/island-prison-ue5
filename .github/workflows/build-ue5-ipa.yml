@@ -1,0 +1,90 @@
+name: 编译 UE5 精简版 IPA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    name: macOS + Xcode 26 编译 UE5.8 → IPA
+    runs-on: macos-15
+    timeout-minutes: 360
+    steps:
+      - name: 检出工程
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: 清理磁盘空间
+        run: |
+          df -h /
+          sudo rm -rf /Applications/Xcode_15*.app /Applications/Xcode_16*.app 2>/dev/null || true
+          brew uninstall --ignore-dependencies google-chrome 2>/dev/null || true
+          df -h /
+
+      - name: 选择 Xcode 26
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.1'
+
+      - name: 下载并解压 UE5.8 引擎
+        env:
+          UE_ZIP_URL: ${{ secrets.UE_ENGINE_ZIP_URL }}
+        run: |
+          if [ -z "$UE_ZIP_URL" ]; then
+            echo "::error::未配置 UE_ENGINE_ZIP_URL。需要在仓库 Secrets 里提供 UE5.8 预编译引擎 zip 地址。"
+            exit 1
+          fi
+          curl -L "$UE_ZIP_URL" -o ue.zip
+          unzip -q ue.zip -d "$HOME"
+          chmod -R +x "$HOME/UE_5.8/Engine/Binaries" 2>/dev/null || true
+          echo "UE_ROOT=$HOME/UE_5.8" >> $GITHUB_ENV
+          df -h /
+
+      - name: 生成 Xcode 工程文件
+        run: |
+          "$UE_ROOT/Engine/Build/BatchFiles/Mac/GenerateProjectFiles.sh" \
+            -project="$GITHUB_WORKSPACE/IslandPrison.uproject" \
+            -game -engine
+
+      - name: 编译 + 烘焙 + 打包 iOS（精简版）
+        run: |
+          "$UE_ROOT/Engine/Build/BatchFiles/RunUAT.sh" BuildCookRun \
+            -project="$GITHUB_WORKSPACE/IslandPrison.uproject" \
+            -platform=IOS \
+            -clientconfig=Shipping \
+            -target=IslandPrison \
+            -build -cook -stage -pak -archive \
+            -archivedirectory="$GITHUB_WORKSPACE/Output" \
+            -skipbuildeditor \
+            -noP4 -unattended -utf8output
+
+      - name: 生成未签名 IPA
+        run: |
+          APP=$(find "$GITHUB_WORKSPACE/Output" -name "*.app" -type d | head -1)
+          echo "APP=$APP"
+          mkdir -p "$GITHUB_WORKSPACE/Payload"
+          cp -R "$APP" "$GITHUB_WORKSPACE/Payload/"
+          cd "$GITHUB_WORKSPACE"
+          zip -q -r "IslandPrison-UE5-未签名.ipa" Payload
+          ls -lh "IslandPrison-UE5-未签名.ipa"
+
+      - name: 发布到 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete ue5-latest --yes 2>/dev/null || true
+          gh release create ue5-latest "IslandPrison-UE5-未签名.ipa" \
+            --title "囚岛生存 UE5 精简版 IPA" \
+            --notes "iPhone 17 / iOS 26 适配。精简渲染，A19 流畅运行。未签名 IPA 需用 AltStore/Sideloadly 自签安装。"
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: UE5-未签名IPA
+          path: IslandPrison-UE5-未签名.ipa
+          retention-days: 90
