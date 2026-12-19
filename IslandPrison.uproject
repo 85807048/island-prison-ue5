@@ -1,6 +1,6 @@
 {
 	"FileVersion": 3,
-	"EngineAssociation": "5.8",
+	"EngineAssociation": "5.9",
 	"Category": "Game",
 	"Description": "囚岛生存 - UE5 版",
 	"Modules": [
